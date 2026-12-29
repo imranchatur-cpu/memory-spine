@@ -479,6 +479,76 @@ class ConversationTests(Base):
         self.assertEqual(self.notes(), [])
 
 
+class ProactiveTests(Base):
+    """The second time you say something, it asks whether to make it a rule."""
+
+    TITLE = "Keep client emails under five sentences"
+    MID = "keep-client-emails-under-five-sentences"
+
+    def past(self, name, who, text):
+        folder = self.store / "conversations" / name[:7]
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{name}.md").write_text(
+            f"# Conversation\n\n## {who} 09:00\n\n{text}\n\n## AI 09:01\n\nok\n", encoding="utf-8")
+
+    def test_second_time_asks_and_a_yes_promotes(self):
+        first = self.add(self.TITLE, "--source", "user", "--session", "a").stdout
+        self.assertNotIn("ASK THE USER", first)
+        second = self.run_ok("add", "--sighting", self.MID, "--session", "b")
+        self.assertIn("ASK THE USER", second)
+        self.assertTrue((self.store / "inbox" / f"{self.MID}.md").exists())     # not on its own
+        self.run_ok("promote", self.MID)
+        self.assertTrue((self.store / "rules" / f"{self.MID}.md").exists())
+
+    def test_adding_the_same_title_again_asks(self):
+        self.add(self.TITLE, "--source", "user", "--session", "a")
+        self.assertIn("ASK THE USER", self.add(self.TITLE, "--source", "user", "--session", "b").stdout)
+
+    def test_said_in_an_earlier_conversation_asks_the_first_time_it_is_saved(self):
+        self.past("2026-01-02 aaaa1111", "You", "please keep client emails to five sentences or under")
+        out = self.add(self.TITLE, "--source", "user", "--session", "new-one").stdout
+        self.assertIn("ASK THE USER", out)
+        self.assertIn("2026-01-02", out)
+        self.assertEqual(self.evidence(self.MID), 2)
+
+    def test_vault_style_speaker_is_read(self):
+        folder = self.store / "conversations" / "2026"
+        folder.mkdir(parents=True)
+        (folder / "2026-01-02 bbbb2222.md").write_text(
+            "# x\n\n## Sam · 01-02 09:00\n\nkeep client emails under five sentences\n", encoding="utf-8")
+        self.assertIn("ASK THE USER", self.add(self.TITLE, "--source", "user").stdout)
+
+    def test_no_false_alarms(self):
+        self.past("2026-01-02 aaaa1111", "AI", "keep client emails under five sentences")
+        self.past("2026-01-03 cccc3333", "You", "email the client about the invoice")
+        self.past("2026-01-04 dddd4444", "You", "keep client emails under five sentences " + "x " * 600)
+        self.past("2026-01-05 me123456", "You", "keep client emails under five sentences")
+        out = self.add(self.TITLE, "--source", "user", "--session", "zz-me123456").stdout
+        self.assertNotIn("ASK THE USER", out)
+
+    def test_everyday_words_do_not_count_as_a_repeat(self):
+        self.past("2026-01-02 aaaa1111", "You", "can you add this to the plan, I want to know if you need "
+                  "me to do something or leave it, and whether my broker lets me buy coins at all")
+        out = self.add("Do not leave me something you need to do", "--source", "user").stdout
+        self.assertNotIn("ASK THE USER", out)
+
+    def test_every_session_is_told_to_notice_corrections(self):
+        payload = json.dumps({"session_id": "abc-123", "cwd": str(self.home), "source": "startup"})
+        out = self.run_ok("hook", "SessionStart", stdin=payload)
+        text = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("corrects you", text)
+        self.assertIn("--session abc-123", text)
+
+    def test_set_changes_only_that_setting(self):
+        self.run_ok("set", "conversations_dir", str(self.home / "vault"))
+        self.run_ok("set", "save_conversations", "false")
+        data = json.loads((self.store / "config.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["save_conversations"], False)
+        self.assertEqual(data["conversations_dir"], str(self.home / "vault"))
+        self.assertIn("web", data["domains"])
+        self.assertNotEqual(self.run_cmd("set", "domains", "x").returncode, 0)
+
+
 class PackageTests(Base):
     def test_plugin_json_files_parse(self):
         repo = SCRIPT.parent

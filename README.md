@@ -50,7 +50,8 @@ python memory.py save          # copy the past conversations still on this machi
 - Tool output, attachments and phone or web chats are not saved.
 - Common key and password shapes are redacted. Pattern matching misses things, so treat the folder
   as private and keep it out of public repositories.
-- Saved conversations are not fed back into your prompts. Lessons still need three sightings.
+- Saved conversations are not fed back into your prompts. `python memory.py set conversations_dir
+  <folder>` moves them.
 
 ## How it works
 
@@ -59,9 +60,12 @@ python memory.py save          # copy the past conversations still on this machi
 | `anti-patterns/` | What already went wrong | First, and never cut to save space |
 | `rules/` | "When X, do Y" | Most relevant first |
 | `core/` | Facts | When relevant |
-| `inbox/` | Lessons seen fewer than 3 times | Labelled unproven |
+| `inbox/` | Lessons not yet rules | Labelled unproven |
 
-- **Three sightings** before a lesson becomes a rule. One bad session cannot set policy.
+- **Said twice, it asks.** The agent records your corrections without being told. The second time,
+  it asks whether to make a rule, and only your yes does it. The script also checks your saved
+  conversations for an earlier time you said it. It compares words, so a repeat phrased very
+  differently can slip past.
 - **Confidence decays.** One harm outweighs four helps; unconfirmed rules halve every 90 days.
 - **Provenance.** Anything from a web page or document is marked external and never shown until you
   approve it.

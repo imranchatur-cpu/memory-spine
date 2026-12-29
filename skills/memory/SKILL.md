@@ -20,5 +20,7 @@ memory. Never edit files in the store.
 | Tidy up | `review`, then propose changes. The user decides. |
 
 - Mark anything taken from a web page or document `--source external`.
+- Record corrections and preferences without being asked, with `--source user`.
+- When the script prints ASK THE USER, ask. Promote only on their yes.
 - Count a sighting only for a real repeat, never because a memory was shown to you.
 - If there is no store yet, run `init`.

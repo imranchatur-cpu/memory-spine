@@ -13,7 +13,8 @@ Standard library only, Python 3.8+. No services.
   memory.py add --new ...            capture a lesson in the inbox
   memory.py add --sighting ID        the same thing happened again
   memory.py add --to ID --note ...   append a dated note
-  memory.py promote ID               inbox -> shelf (needs 3 sightings)
+  memory.py promote ID               inbox -> shelf (needs 2 sightings)
+  memory.py set KEY VALUE            change a setting about saved conversations
   memory.py feedback ID --helpful    record an outcome
   memory.py save                     copy every past conversation into the store
   memory.py search "<words>"         search past sessions on this machine
@@ -45,7 +46,8 @@ from pathlib import Path
 # wins, and a rule nobody has re-confirmed in three months loses weight.
 HALF_LIFE_DAYS = 90
 HARMFUL_MULTIPLIER = 4
-EVIDENCE_GATE = 3          # sightings before a candidate may become a rule
+EVIDENCE_GATE = 2          # said twice: ask whether it should be a rule
+PROVEN_GATE = 3            # sightings and helps before a rule counts as proven
 FACT_STALE_DAYS = 180
 MAX_BODY_LINES = 100
 MAX_CONTEXT_CHARS = 9500   # Claude Code truncates hook context at 10,000
@@ -281,7 +283,7 @@ def maturity(m: dict) -> str:
     if m.get("status") == "retired":
         return "retired"
     ev, helpful, harmful = m.get("evidence", 0), m.get("helpful", 0), m.get("harmful", 0)
-    if ev >= EVIDENCE_GATE and helpful >= EVIDENCE_GATE and harmful == 0:
+    if ev >= PROVEN_GATE and helpful >= PROVEN_GATE and harmful == 0:
         return "proven"
     if ev >= EVIDENCE_GATE:
         return "established"
@@ -465,7 +467,9 @@ def render(ctx: dict) -> str:
             tag = "" if e["status"] == "proven" else f" [{e['status']}]"
             lines.append(f"- **{e['title']}**{tag} (`{e['id']}`, conf {e['confidence']}) — {e['summary']}")
     if ctx.get("unproven"):
-        lines.append("\n## Unproven (seen fewer than 3 times; weigh accordingly)")
+        lines.append("\n## Unproven (not yet a rule; weigh accordingly)")
+        lines.append("If the user's message repeats one of these, count it with `add --sighting "
+                     "<id>` and follow what the script prints.")
         for e in ctx["unproven"]:
             lines.append(f"- {e['title']} (`{e['id']}`) — {e['summary']}")
     if ctx["recent"]:
@@ -480,6 +484,17 @@ def render(ctx: dict) -> str:
         f"new: `{cmd} add --new --type rule --title \"...\" --note \"...\" --source user` "
         "(use `--source inferred` if you noticed it yourself).")
     return "\n".join(lines)
+
+
+def standing_orders(session: str) -> str:
+    """Told to every session, so nobody has to say "remember this"."""
+    tag = f" --session {session}" if re.fullmatch(r"[A-Za-z0-9\-]+", session or "") else ""
+    return ("## Learn from this conversation\n"
+            "When the user corrects you, states a preference or says \"remember this\", record it "
+            f"without being asked: `{self_command()} add --new --type rule --source user{tag} "
+            "--title \"<the lesson in their words>\" --note \"<detail>\"`. If the script says it "
+            f"already exists, run `add --sighting <id>{tag}`. When it prints ASK THE USER, ask. "
+            "Make a rule only on their yes.")
 
 
 def log_recall(ctx: dict) -> None:
@@ -565,6 +580,42 @@ def similar(title: str, items: list) -> list:
     return [m for _, m in sorted(found, key=lambda x: -x[0])][:3]
 
 
+def ask(mid: str, count: int, said: str = "") -> None:
+    """The script decides when to ask. Only the user decides what becomes a rule."""
+    print(f"ASK THE USER NOW: they have said this {count} times.{said} Ask them: "
+          f"\"Want me to make this a rule?\" Only if they say yes, run: "
+          f"{self_command()} promote {mid}")
+
+
+FILLER = {"want", "need", "don", "something", "anything", "thing", "make", "please", "use", "know",
+          "going", "really", "only", "always", "never", "stop", "keep", "add"}
+
+
+def said_before(title: str, session: str):
+    """(date, words) of an earlier message of the user's that says the same thing."""
+    want = tokens(title) - FILLER
+    if len(want) < 3 or not conversations_dir().is_dir():
+        return None
+    mine = re.sub(r"[^A-Za-z0-9]", "", session or "")
+    mine = {mine[-8:], mine[:8]} if mine else set()
+    for path in sorted(conversations_dir().rglob("*.md"), reverse=True):
+        day, _, tail = path.stem.partition(" ")
+        if tail in mine or (not mine and day == today().isoformat()):
+            continue
+        with contextlib.suppress(OSError):
+            parts = SPEAKER.split(path.read_text(encoding="utf-8", errors="replace"))
+            for who, text in zip(parts[1::2], parts[2::2]):
+                flat = " ".join(text.split())
+                if who in ("AI", "Claude") or len(flat) > 600 or flat.startswith("<"):
+                    continue
+                have = tokens(flat) - FILLER
+                shared = len(want & have)
+                # Most of the lesson, and a good part of what that message was about.
+                if shared >= 3 and shared / len(want) >= 0.7 and shared / len(have) >= 0.3:
+                    return day, redact(flat)[:160]
+    return None
+
+
 def sight(m: dict, session: str, note: str) -> int:
     """One more sighting, counted once per session (or per day if unknown)."""
     key = (session or today().isoformat()).strip()
@@ -576,8 +627,9 @@ def sight(m: dict, session: str, note: str) -> int:
     set_key(path, "evidence", count)
     set_key(path, "last_validated", today().isoformat())
     append_log(path, note or "seen again", f"sighting:{key}")
-    ready = m.get("_shelf") == "inbox" and count >= EVIDENCE_GATE
-    print(f"{m['id']}: {count} sightings" + (f"; ready: promote {m['id']}" if ready else ""))
+    print(f"{m['id']}: {count} sightings")
+    if m.get("_shelf") == "inbox" and count >= EVIDENCE_GATE and m.get("source") != "external":
+        ask(m["id"], count)
     return 0
 
 
@@ -650,6 +702,13 @@ def cmd_add(args) -> int:
         gate=EVIDENCE_GATE, key=args.session or today().isoformat(),
     ))
     print(f"candidate written: {path}")
+    earlier = None if args.source == "external" else said_before(title, args.session)
+    if earlier:
+        day, words_then = earlier
+        set_key(path, "evidence", 2)
+        append_log(path, f"said before, in the conversation of {day}: {words_then}",
+                   f"sighting:earlier-{day}")
+        ask(mid, 2, f" Last time was {day}: \"{words_then}\".")
     return 0
 
 
@@ -716,6 +775,22 @@ def cmd_promote(args) -> int:
 DEFAULT_RETIRED = """# Claims that were true once and must never come back.
 # One per line:  <regex> :: <what is true instead>
 """
+
+
+SETTINGS = ("save_conversations", "conversations_dir")
+
+
+@locked
+def cmd_set(args) -> int:
+    path = root() / "config.json"
+    data = config()
+    if not data and path.exists():
+        print(f"{path} is not readable JSON; fix it first", file=sys.stderr)
+        return 1
+    data[args.key] = args.value.lower() == "true" if args.key == "save_conversations" else args.value
+    write_atomic(path, json.dumps(data, indent=2) + "\n")
+    print(f"{args.key} = {data[args.key]}")
+    return 0
 
 
 def cmd_init(args) -> int:
@@ -983,6 +1058,7 @@ def message_text(value) -> list:
 # Agent transcripts are not kept for ever. These copies stay. They are
 # never added to a prompt by themselves; `search` and you read them.
 
+SPEAKER = re.compile(r"(?m)^## ([A-Z]\w*)(?: \u00b7)? (?:\d\d-\d\d )?\d\d:\d\d[ \t]*$")
 INJECTED = ("<command-", "<local-command", "<task-notification", "<environment_context",
             "<user_instructions", "<side-sessions-event", "<ci-monitor-event", "<artifact-",
             "Caveat: The messages below")
@@ -1360,6 +1436,10 @@ def session_hook(event: str, payload: dict) -> int:
         text = render_context(ctx)
         if text:
             log_recall(ctx)
+        if event == "SessionStart":
+            orders = standing_orders(payload.get("session_id", ""))
+            text = text[:MAX_CONTEXT_CHARS - len(orders)] + "\n\n" + orders if text else orders
+        if text:
             print(json.dumps({"hookSpecificOutput": {
                 "hookEventName": event, "additionalContext": text}}))
         return 0
@@ -1453,7 +1533,7 @@ def cmd_mcp(args) -> int:
         if method == "initialize":
             send({"jsonrpc": "2.0", "id": rid, "result": {
                 "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                "serverInfo": {"name": "memory", "version": "2.1.0"}}})
+                "serverInfo": {"name": "memory", "version": "2.2.0"}}})
         elif method == "tools/list":
             send({"jsonrpc": "2.0", "id": rid, "result": {"tools": mcp_tools()}})
         elif method == "tools/call":
@@ -1770,6 +1850,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
 
     command("save", cmd_save, "copy past conversations into the store")
+
+    p = command("set", cmd_set, "change a setting about saved conversations")
+    p.add_argument("key", choices=SETTINGS)
+    p.add_argument("value")
 
     p = command("search", cmd_search, "search past sessions")
     p.add_argument("query")
