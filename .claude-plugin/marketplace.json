@@ -1,0 +1,7 @@
+{
+  "name": "memory-spine",
+  "owner": { "name": "imranchatur-cpu" },
+  "plugins": [
+    { "name": "memory-spine", "source": "./", "description": "Plain-Markdown memory for your agent." }
+  ]
+}

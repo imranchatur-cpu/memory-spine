@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+examples/store/recall.log
+examples/store/journal/

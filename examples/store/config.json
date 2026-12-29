@@ -1,0 +1,6 @@
+{
+  "domains": {
+    "work": ["client", "proposal", "meeting", "deploy", "report"],
+    "personal": ["family", "health", "travel", "learning"]
+  }
+}
