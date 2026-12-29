@@ -1,6 +1,6 @@
 {
   "name": "memory-spine",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Plain-Markdown memory for your agent. It can add to it, never rewrite it.",
   "author": { "name": "imranchatur-cpu" },
   "license": "MIT"

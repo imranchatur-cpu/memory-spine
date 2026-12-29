@@ -56,7 +56,7 @@ Codex asks you to trust new hooks: run `/hooks` once.
 
 ```
 python memory.py context "what I am about to do"
-python memory.py add --new --type rule --title "..." --note "..."
+python memory.py add --new --type rule --title "..." --note "..." --source user
 python memory.py add --sighting <id>
 python memory.py promote <id>
 python memory.py search "words from an old session"

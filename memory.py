@@ -97,7 +97,7 @@ def domain_table() -> dict:
     table = config().get("domains")
     if not isinstance(table, dict) or not table:
         return {"general": set()}
-    return {str(name): {w for w in words if isinstance(w, str)} if isinstance(words, list) else set()
+    return {str(name): {stem(w) for w in words if isinstance(w, str)} if isinstance(words, list) else set()
             for name, words in table.items()}
 
 
@@ -287,14 +287,19 @@ def maturity(m: dict) -> str:
     return "candidate"
 
 
+def stem(word: str) -> str:
+    """Plurals match singulars: "reports" finds "report"."""
+    return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
+
+
 def tokens(text: str) -> set:
-    return {t for t in re.findall(r"[a-z0-9]+", (text or "").lower())
+    return {stem(t) for t in re.findall(r"[a-z0-9]+", (text or "").lower())
             if len(t) > 2 and t not in STOPWORDS}
 
 
 def words(text: str) -> list:
     """Like `tokens`, but keeps repeats so ranking can count them."""
-    return [t for t in re.findall(r"[a-z0-9]+", (text or "").lower())
+    return [stem(t) for t in re.findall(r"[a-z0-9]+", (text or "").lower())
             if len(t) > 2 and t not in STOPWORDS]
 
 
@@ -397,7 +402,9 @@ def build_context(task: str, domain: str = None, limit: int = 8) -> dict:
         same = bool(domain) and m.get("domain") == domain
         if m["_shelf"] == "inbox":
             # Outside content stays out until someone has approved it.
-            if m.get("source") != "external" and len(tt & set(document(m))) >= 3:
+            # Something you told it yourself needs less of a match than a guess.
+            need = 2 if m.get("source") == "user" else 3
+            if m.get("source") != "external" and len(tt & set(document(m))) >= need:
                 unproven.append(as_entry(m, round(score, 2)))
             continue
         filed = len(tt & headline(m))
@@ -469,7 +476,8 @@ def render(ctx: dict) -> str:
     lines.append(
         f"\nMemory is append-only; never edit its files. If the user repeats a correction, or a "
         f"listed mistake happens again, run `{cmd} add --sighting <id>`. To capture something "
-        f"new: `{cmd} add --new --type rule --title \"...\" --note \"...\"`.")
+        f"new: `{cmd} add --new --type rule --title \"...\" --note \"...\" --source user` "
+        "(use `--source inferred` if you noticed it yourself).")
     return "\n".join(lines)
 
 
@@ -1333,7 +1341,7 @@ def cmd_mcp(args) -> int:
         if method == "initialize":
             send({"jsonrpc": "2.0", "id": rid, "result": {
                 "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                "serverInfo": {"name": "memory", "version": "2.0.0"}}})
+                "serverInfo": {"name": "memory", "version": "2.0.1"}}})
         elif method == "tools/list":
             send({"jsonrpc": "2.0", "id": rid, "result": {"tools": mcp_tools()}})
         elif method == "tools/call":

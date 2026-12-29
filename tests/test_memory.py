@@ -264,6 +264,13 @@ class RecallTests(Base):
         self.assertLessEqual(len(out), 9600)
 
 
+    def test_first_day_lesson_comes_back_with_different_wording(self):
+        self.add("Put the total at the top of client reports", "--source", "user",
+                 "--note", "Lead with the total.")
+        self.assertIn("total-at-the-top", self.run_ok("context", "write the client report"))
+        self.assertNotIn("total-at-the-top", self.run_ok("context", "fix the login bug"))
+
+
 class ReviewFixTests(Base):
     def test_dashes_in_title_keep_external_out(self):
         self.add("Release notes --- install guide", "--source", "external",
