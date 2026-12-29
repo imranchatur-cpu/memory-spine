@@ -34,6 +34,24 @@ and each change leaves a dated backup of the file beside it.
 
 Codex asks you to trust new hooks: run `/hooks` once.
 
+## Conversations are saved automatically
+
+After every reply, the whole conversation (what you typed and what the AI answered) is written to
+`<store>/conversations/`, one Markdown file per session. Nobody has to ask. Claude Code and Codex
+delete their own transcripts after a while; these stay, and `search` reads them.
+
+```
+python memory.py save          # copy the past conversations still on this machine
+```
+
+- Settings in `<store>/config.json`: `"save_conversations": true` (new stores start this way; add it
+  to an older store to switch it on) and, to keep them elsewhere such as an Obsidian vault,
+  `"conversations_dir": "~/path/to/folder"`.
+- Tool output, attachments and phone or web chats are not saved.
+- Common key and password shapes are redacted. Pattern matching misses things, so treat the folder
+  as private and keep it out of public repositories.
+- Saved conversations are not fed back into your prompts. Lessons still need three sightings.
+
 ## How it works
 
 | Shelf | Holds | Shown |
@@ -59,6 +77,7 @@ python memory.py context "what I am about to do"
 python memory.py add --new --type rule --title "..." --note "..." --source user
 python memory.py add --sighting <id>
 python memory.py promote <id>
+python memory.py save          # copy past conversations into the store
 python memory.py search "words from an old session"
 python memory.py review        # proposes clean-up, changes nothing
 python memory.py eval          # scores recall against your own test cases

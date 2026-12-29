@@ -15,6 +15,7 @@ Standard library only, Python 3.8+. No services.
   memory.py add --to ID --note ...   append a dated note
   memory.py promote ID               inbox -> shelf (needs 3 sightings)
   memory.py feedback ID --helpful    record an outcome
+  memory.py save                     copy every past conversation into the store
   memory.py search "<words>"         search past sessions on this machine
   memory.py review                   report clean-up work (changes nothing)
   memory.py eval                     score recall against your test cases
@@ -727,7 +728,8 @@ def cmd_init(args) -> int:
             text = Path(args.config).read_text(encoding="utf-8-sig")
             json.loads(text)
         else:
-            text = json.dumps({"domains": {"general": []}}, indent=2) + "\n"
+            text = json.dumps({"domains": {"general": []}, "save_conversations": True},
+                              indent=2) + "\n"
         cfg.write_text(text, encoding="utf-8")
     if not (base / "retired.txt").exists():
         (base / "retired.txt").write_text(DEFAULT_RETIRED, encoding="utf-8")
@@ -977,11 +979,100 @@ def message_text(value) -> list:
     return []
 
 
+# ── conversations: the whole exchange, saved without anyone asking ────────────
+# Agents delete their own transcripts after a while. These copies stay. They are
+# never added to a prompt by themselves; `search` and you read them.
+
+INJECTED = ("<command-", "<local-command", "<task-notification", "<environment_context",
+            "<user_instructions", "<side-sessions-event", "<ci-monitor-event", "<artifact-",
+            "Caveat: The messages below")
+REMINDER = re.compile(r"<system-reminder[^>]*>.*?</system-reminder[^>]*>", re.S)
+
+
+def conversations_dir() -> Path:
+    chosen = config().get("conversations_dir")
+    return Path(chosen).expanduser() if chosen else root() / "conversations"
+
+
+def transcript_turns(path: Path):
+    """(session id, [(who, when, text)]) from a Claude Code or Codex transcript."""
+    sid, turns, spare = path.stem, [], []
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            try:
+                record = json.loads(line)
+                if record.get("isSidechain"):
+                    continue
+                stamp, who, text = record.get("timestamp"), None, None
+                body = record.get("payload") or {}
+                if record.get("type") == "session_meta":
+                    sid = body.get("id") or sid
+                elif record.get("type") == "event_msg":            # Codex
+                    who = {"user_message": "You", "agent_message": "AI"}.get(body.get("type"))
+                    text = body.get("message")
+                elif record.get("type") == "response_item":        # older Codex
+                    if body.get("type") == "message" and body.get("role") in ("user", "assistant"):
+                        said = "\n".join(b.get("text", "") for b in body.get("content") or []
+                                         if isinstance(b, dict))
+                        spare.append(("You" if body["role"] == "user" else "AI", stamp, said))
+                elif record.get("type") == "assistant":
+                    who = "AI"
+                    text = "\n".join(b.get("text", "")
+                                     for b in (record.get("message") or {}).get("content") or []
+                                     if isinstance(b, dict) and b.get("type") == "text")
+                else:
+                    who, text = "You", typed_text(record)
+                if who and text:
+                    turns.append((who, stamp, text))
+            except (ValueError, AttributeError, TypeError):
+                continue
+    kept = []
+    for who, stamp, text in turns or spare:
+        text = REMINDER.sub("", text).strip()
+        if text and not text.startswith(INJECTED):
+            kept.append((who, stamp, redact(text)))
+    return sid, kept
+
+
+def save_conversation(path: Path) -> bool:
+    """Write one session to one Markdown file. True when the file changed."""
+    sid, turns = transcript_turns(path)
+    if not any(who == "You" for who, _, _ in turns):
+        return False
+    started = local_time(turns[0][1]) or \
+        dt.datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+    tail = re.sub(r"[^A-Za-z0-9]", "", sid)[-8:] or "session"
+    lines = [f"# Conversation {started}", ""]
+    for who, stamp, text in turns:
+        lines += [f"## {who} {local_time(stamp)[11:]}".rstrip(), "", text, ""]
+    out = conversations_dir() / started[:7] / f"{started[:10]} {tail}.md"
+    text = "\n".join(lines)
+    if out.exists() and out.read_text(encoding="utf-8", errors="replace") == text:
+        return False
+    out.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(out, text)
+    return True
+
+
+def cmd_save(args) -> int:
+    """Copy every transcript still on this machine. Safe to run again."""
+    home, done = Path.home(), 0
+    found = list((home / ".claude" / "projects").glob("*/*.jsonl"))
+    found += list((home / ".codex" / "sessions").rglob("*.jsonl"))
+    for path in found:
+        try:
+            done += save_conversation(path)
+        except OSError as e:
+            print(f"skipped {path.name}: {e}", file=sys.stderr)
+    print(f"saved {done} conversations to {conversations_dir()}")
+    return 0
+
+
 def cmd_search(args) -> int:
     words = [w.lower() for w in args.query.split()]
     if not words:
         return 1
-    hits = 0
+    hits, shown = 0, set()
     files = sorted((f for f in session_files(args.days) if f[2].suffix == ".jsonl"), reverse=True)
     for mtime, surface, path in files:
         with contextlib.suppress(OSError):
@@ -1000,12 +1091,26 @@ def cmd_search(args) -> int:
                             at = max(flat.lower().find(words[0]) - 80, 0)
                             print(f"{mtime} [{surface}] {path.stem[:8]}: {redact(flat)[at:at + 220]}")
                             hits += 1
+                            shown.add(re.sub(r"[^A-Za-z0-9]", "", path.stem)[-8:])
                             break
                     else:
                         continue
                     break          # one hit per session is enough
         if hits >= args.limit:
             break
+    for path in sorted(conversations_dir().rglob("*.md"), reverse=True):
+        if hits >= args.limit:
+            break
+        if path.stem.split(" ")[-1] in shown:
+            continue
+        with contextlib.suppress(OSError):
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                flat = " ".join(line.split())
+                if all(w in flat.lower() for w in words):
+                    at = max(flat.lower().find(words[0]) - 80, 0)
+                    print(f"{path.stem[:10]} [saved] {path.stem[-8:]}: {redact(flat)[at:at + 220]}")
+                    hits += 1
+                    break
     if not hits:
         print("No past session matched.")
     return 0
@@ -1260,6 +1365,13 @@ def session_hook(event: str, payload: dict) -> int:
         return 0
 
     if event in ("SessionEnd", "Stop") and root().is_dir():
+        if config().get("save_conversations") is True:
+            source = payload.get("transcript_path")
+            if source and Path(source).is_file():
+                save_conversation(Path(source))
+        if event == "Stop":
+            print("{}")            # Codex expects JSON from a Stop hook
+            return 0
         d = root() / "journal"
         d.mkdir(parents=True, exist_ok=True)
         jf = d / f"{today().strftime('%Y-%m')}.md"
@@ -1341,7 +1453,7 @@ def cmd_mcp(args) -> int:
         if method == "initialize":
             send({"jsonrpc": "2.0", "id": rid, "result": {
                 "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                "serverInfo": {"name": "memory", "version": "2.0.1"}}})
+                "serverInfo": {"name": "memory", "version": "2.1.0"}}})
         elif method == "tools/list":
             send({"jsonrpc": "2.0", "id": rid, "result": {"tools": mcp_tools()}})
         elif method == "tools/call":
@@ -1363,8 +1475,8 @@ def cmd_mcp(args) -> int:
 CLIENTS = ("claude", "codex", "desktop")
 TOML_BEGIN, TOML_END = "# >>> memory-spine", "# <<< memory-spine"
 HOOK_EVENTS = {
-    "claude": ("SessionStart", "UserPromptSubmit", "SessionEnd", "PreToolUse"),
-    "codex": ("SessionStart", "UserPromptSubmit", "SessionEnd"),
+    "claude": ("SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PreToolUse"),
+    "codex": ("SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"),
 }
 GUARDED = "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell"
 
@@ -1656,6 +1768,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("eval", cmd_eval, "score recall against test cases")
     p.add_argument("--cases")
     p.add_argument("--json", action="store_true")
+
+    command("save", cmd_save, "copy past conversations into the store")
 
     p = command("search", cmd_search, "search past sessions")
     p.add_argument("query")

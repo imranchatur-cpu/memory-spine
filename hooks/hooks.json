@@ -6,6 +6,9 @@
     "UserPromptSubmit": [
       { "hooks": [{ "type": "command", "command": "python", "args": ["${CLAUDE_PLUGIN_ROOT}/memory.py", "hook", "UserPromptSubmit"] }] }
     ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "python", "args": ["${CLAUDE_PLUGIN_ROOT}/memory.py", "hook", "Stop"] }] }
+    ],
     "SessionEnd": [
       { "hooks": [{ "type": "command", "command": "python", "args": ["${CLAUDE_PLUGIN_ROOT}/memory.py", "hook", "SessionEnd"] }] }
     ],

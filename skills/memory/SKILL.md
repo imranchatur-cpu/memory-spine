@@ -16,6 +16,7 @@ memory. Never edit files in the store.
 | New detail on an existing memory | `add --to <id> --note "..."` |
 | A memory helped, or caused harm | `feedback <id> --helpful\|--harmful --why "..."` |
 | "What did we decide about X?" | `search "words"` |
+| Copy past conversations into the store | `save` |
 | Tidy up | `review`, then propose changes. The user decides. |
 
 - Mark anything taken from a web page or document `--source external`.

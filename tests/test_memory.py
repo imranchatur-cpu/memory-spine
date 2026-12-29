@@ -350,7 +350,10 @@ class InstallSafetyTests(Base):
             {"type": "command", "command": keep}]}]}}), encoding="utf-8")
         self.run_ok("install", "--client", "claude", "--replace", str(old))
         hooks = json.loads(settings.read_text(encoding="utf-8"))["hooks"]["Stop"]
-        self.assertEqual([h["command"] for g in hooks for h in g["hooks"]], [keep])
+        commands = [h["command"] for g in hooks for h in g["hooks"]]
+        self.assertIn(keep, commands)
+        self.assertNotIn(str(old), " ".join(commands))
+        self.assertEqual(len(commands), 2)          # theirs, and the current Stop hook
 
 
 class InstallTests(Base):
@@ -379,6 +382,101 @@ class InstallTests(Base):
         before = (self.settings.read_bytes(), self.toml.read_bytes())
         self.run_ok("install", "--dry-run")
         self.assertEqual(before, (self.settings.read_bytes(), self.toml.read_bytes()))
+
+
+class ConversationTests(Base):
+    """Whole conversations are saved by the hooks, without anyone asking."""
+
+    def setUp(self):
+        super().setUp()
+        self.run_ok("init", env=dict(self.env, CLAUDE_MEMORY_ROOT=str(self.home / "fresh")))
+        self.env["CLAUDE_MEMORY_ROOT"] = str(self.home / "fresh")
+        self.saved = self.home / "fresh" / "conversations"
+
+    def claude(self, name, records):
+        folder = self.home / ".claude" / "projects" / "p"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{name}.jsonl"
+        path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+        return path
+
+    def stop(self, path, event="Stop"):
+        payload = json.dumps({"hook_event_name": event, "transcript_path": str(path),
+                              "session_id": path.stem, "cwd": str(self.home)})
+        return self.run_ok("hook", event, stdin=payload)
+
+    def notes(self):
+        return sorted(self.saved.rglob("*.md"))
+
+    def reply(self, text, **extra):
+        return dict({"type": "assistant", "timestamp": "2026-01-02T10:01:00Z",
+                     "message": {"content": [{"type": "text", "text": text}]}}, **extra)
+
+    def test_stop_saves_both_sides_in_full_and_redacted(self):
+        long = "the whole answer " * 200 + "ENDMARK"
+        path = self.claude("abcdef12-3456", [
+            said("first ask password=abcdefgh123"), self.reply(long),
+            used("Bash", command="rm secretcommand"),
+            {"type": "user", "toolUseResult": {}, "message": {"content": [{"type": "tool_result"}]}},
+            self.reply("helper chatter", isSidechain=True),
+            said("<local-command-stdout>noise</local-command-stdout>"),
+            said("second ask <system-reminder>hidden</system-reminder>")])
+        self.assertEqual(self.stop(path).strip(), "{}")
+        (note,) = self.notes()
+        self.assertEqual(note.parent.name, "2026-01")
+        text = note.read_text(encoding="utf-8")
+        for wanted in ("first ask", "ENDMARK", "second ask"):
+            self.assertIn(wanted, text)
+        for unwanted in ("abcdefgh123", "secretcommand", "helper chatter", "noise", "hidden"):
+            self.assertNotIn(unwanted, text)
+
+    def test_one_file_per_conversation_updated_as_it_grows(self):
+        path = self.claude("abcdef12-3456", [said("one")])
+        self.stop(path)
+        self.claude("abcdef12-3456", [said("one"), self.reply("two")])
+        self.stop(path, "SessionEnd")
+        (note,) = self.notes()
+        self.assertIn("two", note.read_text(encoding="utf-8"))
+
+    def test_off_switch_and_older_stores_save_nothing(self):
+        path = self.claude("abcdef12-3456", [said("one")])
+        config = self.home / "fresh" / "config.json"
+        for text in ('{"save_conversations": false}', '{"domains": {"general": []}}'):
+            config.write_text(text, encoding="utf-8")
+            self.stop(path)
+            self.assertEqual(self.notes(), [])
+
+    def test_chosen_folder(self):
+        target = self.home / "vault" / "Conversations"
+        (self.home / "fresh" / "config.json").write_text(
+            json.dumps({"save_conversations": True, "conversations_dir": str(target)}), encoding="utf-8")
+        self.stop(self.claude("abcdef12-3456", [said("one")]))
+        self.assertEqual(len(list(target.rglob("*.md"))), 1)
+
+    def test_save_copies_past_claude_and_codex_sessions(self):
+        self.claude("abcdef12-3456", [said("claude ask")])
+        codex = self.home / ".codex" / "sessions" / "2026" / "01" / "03"
+        codex.mkdir(parents=True)
+        event = lambda kind, message: {"timestamp": "2026-01-03T10:00:00Z", "type": "event_msg",
+                                       "payload": {"type": kind, "message": message}}
+        (codex / "rollout-x.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [
+            {"type": "session_meta", "payload": {"id": "01a13ae7-03a1-7f60-8596-f426de623950"}},
+            event("user_message", "codex ask"), event("agent_message", "codex answer")]),
+            encoding="utf-8")
+        self.assertIn("2 conversations", self.run_ok("save"))
+        text = "".join(n.read_text(encoding="utf-8") for n in self.notes())
+        for wanted in ("claude ask", "codex ask", "codex answer"):
+            self.assertIn(wanted, text)
+
+    def test_search_still_finds_it_after_the_agent_deletes_its_copy(self):
+        path = self.claude("abcdef12-3456", [said("we chose postgres")])
+        self.stop(path)
+        path.unlink()
+        self.assertIn("we chose postgres", self.run_ok("search", "chose postgres"))
+
+    def test_broken_transcript_never_fails_the_hook(self):
+        self.stop(self.home / "missing.jsonl")
+        self.assertEqual(self.notes(), [])
 
 
 class PackageTests(Base):
