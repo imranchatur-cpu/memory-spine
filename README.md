@@ -37,8 +37,8 @@ Codex asks you to trust new hooks: run `/hooks` once.
 ## Conversations are saved automatically
 
 After every reply, the whole conversation (what you typed and what the AI answered) is written to
-`<store>/conversations/`, one Markdown file per session. Nobody has to ask. Claude Code and Codex
-delete their own transcripts after a while; these stay, and `search` reads them.
+`<store>/conversations/`, one Markdown file per session. Nobody has to ask. Claude Code deletes many of its own
+transcripts after 30 days by default; these copies stay, and `search` reads them.
 
 ```
 python memory.py save          # copy the past conversations still on this machine

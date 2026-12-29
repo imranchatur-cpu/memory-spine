@@ -980,7 +980,7 @@ def message_text(value) -> list:
 
 
 # ── conversations: the whole exchange, saved without anyone asking ────────────
-# Agents delete their own transcripts after a while. These copies stay. They are
+# Agent transcripts are not kept for ever. These copies stay. They are
 # never added to a prompt by themselves; `search` and you read them.
 
 INJECTED = ("<command-", "<local-command", "<task-notification", "<environment_context",
