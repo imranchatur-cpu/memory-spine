@@ -87,6 +87,11 @@ class CaptureTests(Base):
         self.assertIn("always-check-the-deploy-log-first", r.stderr)
         self.assertEqual(self.add("Check the deploy log before release", "--distinct").returncode, 0)
 
+    def test_shared_product_name_is_not_a_duplicate(self):
+        self.add("Adding the latest Acme Cloud article to the company website: repo, routine, checks")
+        r = self.add("Don't build Acme Cloud article intros around outages; explain setup and why")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_external_promote_needs_force(self):
         self.add("Use the new API", "--source", "external")
         for s in ("a", "b"):

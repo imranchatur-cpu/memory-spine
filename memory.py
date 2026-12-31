@@ -575,8 +575,10 @@ def similar(title: str, items: list) -> list:
     for m in items:
         have = tokens(m.get("title", ""))
         shared = want & have
-        if want and have and (len(shared) >= 3 or len(shared) / len(want | have) >= 0.4):
-            found.append((len(shared) / len(want | have), m))
+        ratio = len(shared) / len(want | have) if want and have else 0.0
+        # Three shared words alone is not enough: a product name in two long titles is three words.
+        if ratio >= 0.4 or (len(shared) >= 3 and ratio >= 0.25):
+            found.append((ratio, m))
     return [m for _, m in sorted(found, key=lambda x: -x[0])][:3]
 
 
