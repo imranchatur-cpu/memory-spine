@@ -34,6 +34,11 @@ and each change leaves a dated backup of the file beside it.
 
 Codex asks you to trust new hooks: run `/hooks` once.
 
+## Design a memory for your own job
+
+Not sure what to save, or whether you need a database? Fill in the one-page
+[memory worksheet](memory-worksheet.md). It works without installing anything.
+
 ## Conversations are saved automatically
 
 After every reply, the whole conversation (what you typed and what the AI answered) is written to
